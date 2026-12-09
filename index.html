@@ -41,11 +41,55 @@
     return;
   }
 
-  var src = "https://www.youtube.com/embed/" + id + "?playsinline=1&rel=0";
+  // enablejsapi=1 で、外から「○秒へ移動」の命令を受け付けるようにする
+  var src = "https://www.youtube.com/embed/" + id + "?playsinline=1&rel=0&enablejsapi=1";
   if (start > 0) src += "&start=" + start;
   if (lang) src += "&cc_load_policy=1&cc_lang_pref=" + lang + "&hl=" + lang;
 
-  document.getElementById("p").src = src;
+  var f = document.getElementById("p");
+  var ready = false, pending = null;
+
+  function tellParent(msg) { try { parent.postMessage(msg, "*"); } catch (e) {} }
+  function cmd(func, args) {
+    try {
+      f.contentWindow.postMessage(JSON.stringify({ event: "command", func: func, args: args || [] }), "*");
+    } catch (e) {}
+  }
+  function seek(sec) { cmd("seekTo", [sec, true]); cmd("playVideo"); }
+
+  // YouTubeプレーヤーとつながるまで呼びかける
+  function listen(n) {
+    if (ready || n > 15) return;
+    try {
+      f.contentWindow.postMessage(JSON.stringify({ event: "listening", id: 1, channel: "widget" }), "*");
+    } catch (e) {}
+    setTimeout(function () { listen(n + 1); }, 500);
+  }
+  f.addEventListener("load", function () { listen(0); });
+
+  window.addEventListener("message", function (e) {
+    // YouTubeプレーヤーからの返事 → 準備OK
+    if (e.source === f.contentWindow) {
+      if (!ready) {
+        ready = true;
+        tellParent({ type: "yt-proxy-ready" });
+        if (pending !== null) { seek(pending); pending = null; }
+      }
+      return;
+    }
+    // Ankiカードからの命令
+    if (e.source !== parent) return;
+    var d = e.data;
+    if (typeof d === "string") { try { d = JSON.parse(d); } catch (_) { return; } }
+    if (!d || !d.type) return;
+    if (d.type === "yt-ping") { if (ready) tellParent({ type: "yt-proxy-ready" }); return; }
+    if (d.type === "yt-seek") {
+      var sec = +d.t || 0;
+      if (ready) seek(sec); else pending = sec;
+    }
+  });
+
+  f.src = src;
 })();
 </script>
 </body>
